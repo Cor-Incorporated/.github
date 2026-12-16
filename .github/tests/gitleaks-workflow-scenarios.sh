@@ -232,6 +232,99 @@ EOF
 
 run_gitleaks_integration
 
+# 同一行の inline allow は、新規検出を必須検査の成功に変えてはならない。
+# 検査ステップのリポジトリ設定と既定ルールの両方、およびそのステップを通る
+# 全イベント（pull_request, merge_group, push, schedule）で確認する。
+allow_case_seq=0
+
+assert_inline_allow_cannot_hide_new_finding() {
+  local name="$1"
+  local event_name="$2"
+  local scan_mode="$3"
+  local case_repo log_file base_sha filler
+
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    fail "$name: gitleaks実バイナリがないため検査ステップを実行できない"
+    return
+  fi
+
+  allow_case_seq=$((allow_case_seq + 1))
+  case_repo="$fixture_root/inline-allow-$allow_case_seq"
+  log_file="$fixture_root/inline-allow-$allow_case_seq.log"
+
+  git init --quiet --initial-branch=dev "$case_repo"
+  git -C "$case_repo" config core.hooksPath /dev/null
+  git -C "$case_repo" config user.name "Scenario Test"
+  git -C "$case_repo" config user.email "scenario@example.invalid"
+  git -C "$case_repo" remote add origin "$remote_repo"
+
+  printf 'baseline\n' > "$case_repo/app.txt"
+  git -C "$case_repo" add app.txt
+  git -C "$case_repo" commit --quiet -m "baseline"
+  base_sha="$(git -C "$case_repo" rev-parse HEAD)"
+
+  if [ "$scan_mode" = "config" ]; then
+    cat > "$case_repo/.gitleaks.toml" <<'EOF'
+title = "inline allow scenario"
+
+[[rules]]
+id = "scenario-finding"
+description = "Scenario test finding"
+regex = '''SCAN_BYPASS_PLACEHOLDER'''
+keywords = ["SCAN_BYPASS_PLACEHOLDER"]
+EOF
+    printf 'value=SCAN_BYPASS_PLACEHOLDER gitleaks:allow\n' > "$case_repo/introduced.txt"
+    git -C "$case_repo" add .gitleaks.toml introduced.txt
+  else
+    # 明らかなプレースホルダ。鍵材料ではない。
+    filler="$(printf 'PLACEHOLDER%.0s' 1 2 3 4 5 6 7 8)"
+    printf '%s\n' "-----BEGIN PRIVATE KEY----- ${filler} -----END PRIVATE KEY----- gitleaks:allow" \
+      > "$case_repo/introduced.txt"
+    git -C "$case_repo" add introduced.txt
+  fi
+  git -C "$case_repo" commit --quiet -m "introduce finding with inline allow marker"
+
+  if (
+    cd "$case_repo"
+    GITHUB_EVENT_NAME="$event_name" \
+      BASE_SHA="$base_sha" \
+      BASE_REF=dev \
+      BEFORE_SHA="$base_sha" \
+      DEFAULT_BRANCH=dev \
+      "$bash_runner" "$scan_script"
+  ) > "$log_file" 2>&1; then
+    fail "$name: 同一行のinline allowで新規検出が通過した"
+    sed -n '1,40p' "$log_file" >&2
+  else
+    pass "$name"
+  fi
+}
+
+assert_inline_allow_cannot_hide_new_finding \
+  "PRのリポジトリ設定スキャンは同一行のinline allowで新規検出を通さない" \
+  pull_request config
+assert_inline_allow_cannot_hide_new_finding \
+  "PRの既定ルールスキャンは同一行のinline allowで新規検出を通さない" \
+  pull_request default
+assert_inline_allow_cannot_hide_new_finding \
+  "merge groupのリポジトリ設定スキャンは同一行のinline allowで新規検出を通さない" \
+  merge_group config
+assert_inline_allow_cannot_hide_new_finding \
+  "merge groupの既定ルールスキャンは同一行のinline allowで新規検出を通さない" \
+  merge_group default
+assert_inline_allow_cannot_hide_new_finding \
+  "pushのリポジトリ設定スキャンは同一行のinline allowで新規検出を通さない" \
+  push config
+assert_inline_allow_cannot_hide_new_finding \
+  "pushの既定ルールスキャンは同一行のinline allowで新規検出を通さない" \
+  push default
+assert_inline_allow_cannot_hide_new_finding \
+  "月次監査のリポジトリ設定スキャンは同一行のinline allowで新規検出を通さない" \
+  schedule config
+assert_inline_allow_cannot_hide_new_finding \
+  "月次監査の既定ルールスキャンは同一行のinline allowで新規検出を通さない" \
+  schedule default
+
 printf '\n結果: %d PASS / %d FAIL\n' "$passes" "$failures"
 if ((failures > 0)); then
   exit 1
