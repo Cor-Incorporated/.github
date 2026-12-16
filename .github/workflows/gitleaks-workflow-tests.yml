@@ -33,5 +33,8 @@ jobs:
 
       - name: シナリオテストを実行する
         run: |
-          shellcheck .github/tests/gitleaks-workflow-scenarios.sh
+          shellcheck \
+            .github/tests/gitleaks-workflow-scenarios.sh \
+            .github/tests/gitleaks-allowlist-scenarios.sh
           .github/tests/gitleaks-workflow-scenarios.sh
+          .github/tests/gitleaks-allowlist-scenarios.sh
